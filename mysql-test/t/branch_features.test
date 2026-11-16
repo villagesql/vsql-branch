@@ -1,0 +1,105 @@
+# Table features in both modes. Data mode moves a plain InnoDB table as a
+# tablespace file and copies every other table with INSERT ... SELECT: an
+# engine other than InnoDB, a table name that needs an encoded file name,
+# partitions, FULLTEXT, custom-type columns, and custom indexes.
+# Needs vsql_network_address.veb and vsql_vector.veb in the server's VEB
+# directory.
+
+--disable_query_log
+--error 0,3219
+INSTALL EXTENSION vsql_network_address;
+if ($mysql_errno)
+{
+  --skip Needs vsql_network_address.veb
+}
+--error 0,3219
+INSTALL EXTENSION vsql_vector;
+if ($mysql_errno)
+{
+  UNINSTALL EXTENSION vsql_network_address;
+  --skip Needs vsql_vector.veb
+}
+--enable_query_log
+
+--source branch_setup.inc
+
+CREATE DATABASE src;
+CREATE TABLE src.plain (id INT PRIMARY KEY, v VARCHAR(10));
+INSERT INTO src.plain VALUES (1, 'one');
+CREATE TABLE src.hosts (id INT PRIMARY KEY, ip INET,
+  seen DATETIME DEFAULT CURRENT_TIMESTAMP);
+INSERT INTO src.hosts VALUES (1, '10.0.0.1', '2020-01-02 03:04:05'),
+  (2, '192.168.1.0/24', '2021-06-07 08:09:10');
+CREATE TABLE src.docs (id INT PRIMARY KEY, body TEXT, FULLTEXT KEY ft (body));
+INSERT INTO src.docs VALUES (1, 'hello branching world'), (2, 'other words');
+CREATE TABLE src.calc (id INT PRIMARY KEY, a INT, b INT AS (a * 2) VIRTUAL,
+  c INT AS (a * 3) STORED, KEY kb (b));
+INSERT INTO src.calc (id, a) VALUES (1, 1), (2, 2);
+CREATE TABLE src.parts (id INT PRIMARY KEY) PARTITION BY HASH(id) PARTITIONS 2;
+INSERT INTO src.parts VALUES (1), (2), (3);
+CREATE TABLE src.flat (id INT PRIMARY KEY) ENGINE=MyISAM;
+INSERT INTO src.flat VALUES (1);
+CREATE TABLE src.`odd-name` (id INT PRIMARY KEY);
+INSERT INTO src.`odd-name` VALUES (1);
+CREATE TABLE src.vecs (id INT PRIMARY KEY, e SVECTOR(3) NOT NULL,
+  INDEX he (e) USING EXTENDED(hnsw));
+INSERT INTO src.vecs VALUES (1, '[1,2,3]'), (2, '[4,5,6]');
+
+--echo # Data mode copies every table's rows
+let $call = vsql_branch.create_branch('{"name":"f_data","src_branch_id":"src","mode":"data"}');
+--source branch_wait.inc
+SELECT * FROM f_data.plain;
+--echo # A column with an expression default keeps its stored value
+SELECT id, ip, seen FROM f_data.hosts ORDER BY id;
+SELECT id FROM f_data.docs WHERE MATCH(body) AGAINST('branching');
+CHECK TABLE f_data.docs, f_data.hosts, f_data.parts;
+SELECT * FROM f_data.calc ORDER BY id;
+SELECT id FROM f_data.calc WHERE b = 4;
+SELECT id FROM f_data.parts ORDER BY id;
+SELECT PARTITION_NAME FROM information_schema.PARTITIONS
+  WHERE TABLE_SCHEMA = 'f_data' AND TABLE_NAME = 'parts' ORDER BY PARTITION_NAME;
+SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'f_data' AND TABLE_NAME = 'flat';
+SELECT * FROM f_data.flat;
+SELECT * FROM f_data.`odd-name`;
+SELECT id, e FROM f_data.vecs ORDER BY id;
+SELECT INDEX_NAME, INDEX_TYPE FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = 'f_data' AND TABLE_NAME = 'vecs' ORDER BY INDEX_NAME;
+
+--echo # Rows written to the branch stay in the branch
+INSERT INTO f_data.vecs VALUES (3, '[7,8,9]');
+INSERT INTO f_data.hosts (id, ip) VALUES (3, '::1');
+SELECT (SELECT COUNT(*) FROM src.vecs) AS src_vecs, (SELECT COUNT(*) FROM src.hosts) AS src_hosts;
+
+--echo # Schema-only copies the same definitions, and they work on new rows
+let $call = vsql_branch.create_branch('{"name":"f_schema","src_branch_id":"src"}');
+--source branch_wait.inc
+SELECT (SELECT COUNT(*) FROM f_schema.plain) + (SELECT COUNT(*) FROM f_schema.hosts)
+     + (SELECT COUNT(*) FROM f_schema.docs) + (SELECT COUNT(*) FROM f_schema.calc)
+     + (SELECT COUNT(*) FROM f_schema.parts) + (SELECT COUNT(*) FROM f_schema.flat)
+     + (SELECT COUNT(*) FROM f_schema.`odd-name`) + (SELECT COUNT(*) FROM f_schema.vecs) AS total_rows;
+INSERT INTO f_schema.hosts (id, ip) VALUES (1, '10.1.1.1');
+SELECT ip FROM f_schema.hosts;
+INSERT INTO f_schema.docs VALUES (5, 'branching here');
+SELECT id FROM f_schema.docs WHERE MATCH(body) AGAINST('branching');
+INSERT INTO f_schema.calc (id, a) VALUES (9, 5);
+SELECT * FROM f_schema.calc;
+INSERT INTO f_schema.vecs VALUES (1, '[4,5,6]');
+SELECT id, e FROM f_schema.vecs;
+SELECT PARTITION_NAME FROM information_schema.PARTITIONS
+  WHERE TABLE_SCHEMA = 'f_schema' AND TABLE_NAME = 'parts' ORDER BY PARTITION_NAME;
+
+--echo # Reset in data mode copies the custom-type rows again
+let $call = vsql_branch.reset_branch('{"branch_id":"f_data"}');
+--source branch_wait.inc
+SELECT COUNT(*) AS vecs, (SELECT COUNT(*) FROM f_data.hosts) AS hosts FROM f_data.vecs;
+
+--disable_query_log
+let $call = vsql_branch.delete_branch('{"branch_id":"f_data"}');
+--source branch_wait.inc
+let $call = vsql_branch.delete_branch('{"branch_id":"f_schema"}');
+--source branch_wait.inc
+DROP DATABASE src;
+--source branch_cleanup.inc
+UNINSTALL EXTENSION vsql_vector;
+UNINSTALL EXTENSION vsql_network_address;
+--enable_query_log

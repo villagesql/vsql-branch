@@ -1,0 +1,176 @@
+CREATE DATABASE app;
+CREATE TABLE app.parent (id INT PRIMARY KEY, name VARCHAR(20));
+CREATE TABLE app.child (id INT PRIMARY KEY, pid INT,
+FOREIGN KEY (pid) REFERENCES app.parent (id));
+INSERT INTO app.parent VALUES (1, 'a'), (2, 'b');
+INSERT INTO app.child VALUES (10, 1);
+CREATE VIEW app.names AS
+SELECT p.name, c.id FROM app.parent p JOIN app.child c ON c.pid = p.id;
+CREATE VIEW app.name_count AS SELECT COUNT(*) AS n FROM app.names;
+CREATE TRIGGER app.child_bi BEFORE INSERT ON app.child
+FOR EACH ROW SET NEW.id = NEW.id + 1000;
+CREATE TABLE app.audit (id INT);
+SET @saved_mode = @@SESSION.sql_mode;
+SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION';
+CREATE TRIGGER app.parent_ai AFTER INSERT ON app.parent
+FOR EACH ROW INSERT INTO app.audit VALUES (NEW.id);
+SET SESSION sql_mode = @saved_mode;
+# A new branch is pending until the worker makes it
+SET @r = vsql_branch.create_branch('{"name":"b_schema","src_branch_id":"app"}');
+SELECT JSON_VALUE(@r, '$.branch.status') AS status, JSON_VALUE(@r, '$.branch.mode') AS mode,
+JSON_VALUE(@r, '$.branch.src_branch_id') AS src, JSON_VALUE(@r, '$.operation_id') LIKE 'op\_%' AS has_op;
+status	mode	src	has_op
+pending	schema-only	app	1
+# Data mode
+vsql_branch.create_branch('{"name":"b_data","src_branch_id":"app","mode":"data"}')
+type	state	failure_message
+branch_create	succeeded	NULL
+# list_branches shows both branches, describe_branch shows one
+SELECT j.name, j.src, j.mode, j.status, j.db
+FROM JSON_TABLE(vsql_branch.list_branches('{}'), '$.items[*]' COLUMNS (
+name VARCHAR(64) PATH '$.name', src VARCHAR(64) PATH '$.src_branch_id',
+mode VARCHAR(16) PATH '$.mode', status VARCHAR(16) PATH '$.status',
+db VARCHAR(64) PATH '$.database')) AS j;
+name	src	mode	status	db
+b_data	app	data	active	b_data
+b_schema	app	schema-only	active	b_schema
+SET @d = vsql_branch.describe_branch('{"branch_id":"b_data"}');
+SELECT JSON_VALUE(@d, '$.id') AS id, JSON_VALUE(@d, '$.mode') AS mode,
+JSON_VALUE(@d, '$.created_at') REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' AS has_created_at;
+id	mode	has_created_at
+b_data	data	1
+# The registry table holds the same records
+SELECT name, src_branch_id, mode, status FROM vsql_branches.branches ORDER BY name;
+name	src_branch_id	mode	status
+b_data	app	data	active
+b_schema	app	schema-only	active
+# The connection string points at the branch database
+SELECT JSON_VALUE(vsql_branch.get_connection_string('{"branch_id":"b_schema"}'), '$.connection_string') AS url;
+url
+mysql://127.0.0.1:PORT/b_schema
+SELECT JSON_VALUE(vsql_branch.get_connection_string('{"branch_id":"b_schema","user":"app_user"}'), '$.connection_string') AS url;
+url
+mysql://app_user@127.0.0.1:PORT/b_schema
+# Schema-only copies definitions with no rows; data mode copies the rows
+SELECT (SELECT COUNT(*) FROM b_schema.parent) AS schema_parents,
+(SELECT COUNT(*) FROM b_data.parent) AS data_parents,
+(SELECT COUNT(*) FROM b_data.child) AS data_children;
+schema_parents	data_parents	data_children
+0	2	1
+# The foreign keys and the views point at the branch, not the source
+SELECT TABLE_SCHEMA, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME
+FROM information_schema.KEY_COLUMN_USAGE
+WHERE TABLE_SCHEMA IN ('b_schema', 'b_data') AND REFERENCED_TABLE_NAME IS NOT NULL
+ORDER BY TABLE_SCHEMA;
+TABLE_SCHEMA	REFERENCED_TABLE_SCHEMA	REFERENCED_TABLE_NAME
+b_data	b_data	parent
+b_schema	b_schema	parent
+SELECT VIEW_SCHEMA, VIEW_NAME, TABLE_SCHEMA, TABLE_NAME
+FROM information_schema.VIEW_TABLE_USAGE
+WHERE VIEW_SCHEMA IN ('b_schema', 'b_data')
+ORDER BY VIEW_SCHEMA, VIEW_NAME, TABLE_NAME;
+VIEW_SCHEMA	VIEW_NAME	TABLE_SCHEMA	TABLE_NAME
+b_data	name_count	b_data	names
+b_data	names	b_data	child
+b_data	names	b_data	parent
+b_schema	name_count	b_schema	names
+b_schema	names	b_schema	child
+b_schema	names	b_schema	parent
+SELECT * FROM b_data.names;
+name	id
+a	10
+SELECT n FROM b_data.name_count;
+n
+1
+# Views and triggers keep the character set, collation and SQL mode they
+# were created with
+SELECT TABLE_SCHEMA, TABLE_NAME, CHARACTER_SET_CLIENT, COLLATION_CONNECTION
+FROM information_schema.VIEWS WHERE TABLE_SCHEMA IN ('app', 'b_schema')
+ORDER BY TABLE_NAME, TABLE_SCHEMA;
+TABLE_SCHEMA	TABLE_NAME	CHARACTER_SET_CLIENT	COLLATION_CONNECTION
+app	name_count	utf8mb4	utf8mb4_0900_ai_ci
+b_schema	name_count	utf8mb4	utf8mb4_0900_ai_ci
+app	names	utf8mb4	utf8mb4_0900_ai_ci
+b_schema	names	utf8mb4	utf8mb4_0900_ai_ci
+SELECT TRIGGER_SCHEMA, TRIGGER_NAME, SQL_MODE, CHARACTER_SET_CLIENT, COLLATION_CONNECTION
+FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA IN ('app', 'b_schema')
+ORDER BY TRIGGER_NAME, TRIGGER_SCHEMA;
+TRIGGER_SCHEMA	TRIGGER_NAME	SQL_MODE	CHARACTER_SET_CLIENT	COLLATION_CONNECTION
+app	child_bi	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	utf8mb4	utf8mb4_0900_ai_ci
+b_schema	child_bi	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	utf8mb4	utf8mb4_0900_ai_ci
+app	parent_ai	NO_ENGINE_SUBSTITUTION	utf8mb4	utf8mb4_0900_ai_ci
+b_schema	parent_ai	NO_ENGINE_SUBSTITUTION	utf8mb4	utf8mb4_0900_ai_ci
+# The foreign key is enforced in the branch
+INSERT INTO b_schema.child VALUES (1, 99);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`b_schema`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`pid`) REFERENCES `parent` (`id`))
+# The triggers fire in the branch, and a trigger body that names the
+# source database writes to the branch instead
+INSERT INTO b_schema.parent VALUES (5, 'e');
+INSERT INTO b_schema.child VALUES (1, 5);
+SELECT id FROM b_schema.child;
+id
+1001
+SELECT id AS branch_audit FROM b_schema.audit;
+branch_audit
+5
+SELECT COUNT(*) AS source_audit FROM app.audit;
+source_audit
+0
+# Changes on a branch do not reach the source
+INSERT INTO b_data.parent VALUES (3, 'c');
+SELECT COUNT(*) AS source_parents FROM app.parent;
+source_parents
+2
+# Reset returns each branch to the source, in its own mode
+vsql_branch.reset_branch('{"branch_id":"b_schema"}')
+type	state	failure_message
+branch_reset	succeeded	NULL
+vsql_branch.reset_branch('{"branch_id":"b_data"}')
+type	state	failure_message
+branch_reset	succeeded	NULL
+SELECT (SELECT COUNT(*) FROM b_schema.parent) AS schema_parents,
+(SELECT COUNT(*) FROM b_data.parent) AS data_parents;
+schema_parents	data_parents
+0	2
+# Reset copies the source as it is now
+ALTER TABLE app.parent ADD COLUMN note VARCHAR(10);
+vsql_branch.reset_branch('{"branch_id":"b_schema"}')
+type	state	failure_message
+branch_reset	succeeded	NULL
+SELECT COLUMN_NAME FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = 'b_schema' AND TABLE_NAME = 'parent' ORDER BY ORDINAL_POSITION;
+COLUMN_NAME
+id
+name
+note
+# A branch of a branch
+vsql_branch.create_branch('{"name":"b_nested","src_branch_id":"b_data","mode":"data"}')
+type	state	failure_message
+branch_create	succeeded	NULL
+SELECT COUNT(*) AS nested_parents FROM b_nested.parent;
+nested_parents
+2
+# Delete drops the database and the record
+vsql_branch.delete_branch('{"branch_id":"b_nested"}')
+type	state	failure_message
+branch_delete	succeeded	NULL
+SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'b_nested';
+SCHEMA_NAME
+vsql_branch.delete_branch('{"branch_id":"b_schema"}')
+type	state	failure_message
+branch_delete	succeeded	NULL
+vsql_branch.delete_branch('{"branch_id":"b_data"}')
+type	state	failure_message
+branch_delete	succeeded	NULL
+SELECT vsql_branch.list_branches(NULL) AS branches;
+branches
+{"items":[]}
+SELECT COUNT(*) AS registry_rows FROM vsql_branches.branches;
+registry_rows
+0
+# The source is unchanged
+SELECT * FROM app.parent;
+id	name	note
+1	a	NULL
+2	b	NULL
+DROP DATABASE app;

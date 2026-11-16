@@ -1,0 +1,133 @@
+# Input that the extension refuses, and failures that it rolls back. The
+# worker's session skips privilege checks, so these checks are the only guard.
+
+--echo # Before the worker runs, every function says how to start it
+INSTALL EXTENSION vsql_branch;
+--error 3200
+SELECT vsql_branch.list_branches(NULL);
+--echo # The tool list does not need the worker
+SELECT JSON_LENGTH(vsql_branch.mcp_tools()) AS tools;
+UNINSTALL EXTENSION vsql_branch;
+
+--source branch_setup.inc
+
+CREATE DATABASE app;
+CREATE TABLE app.t (id INT PRIMARY KEY);
+INSERT INTO app.t VALUES (1);
+
+--echo # Names outside A-Z, a-z, 0-9 and _ are refused
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b-1","src_branch_id":"app"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b`; DROP DATABASE app; --","src_branch_id":"app"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"app` WHERE 1"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"","src_branch_id":"app"}');
+
+--echo # A name longer than 64 characters is refused; 64 is accepted
+--error 3200
+SELECT vsql_branch.create_branch(JSON_OBJECT('name', REPEAT('a', 65), 'src_branch_id', 'app'));
+let $call = vsql_branch.create_branch(JSON_OBJECT('name', REPEAT('a', 64), 'src_branch_id', 'app'));
+--source branch_wait.inc
+let $call = vsql_branch.delete_branch(JSON_OBJECT('branch_id', REPEAT('a', 64)));
+--source branch_wait.inc
+
+--echo # System databases are refused as a source and as a branch name
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"mysql"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"sys"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"information_schema"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"PERFORMANCE_SCHEMA"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"villagesql"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"vsql_branches"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"mysql","src_branch_id":"app"}');
+
+--echo # A branch name that matches an existing database fails, and the database is kept
+CREATE DATABASE taken;
+CREATE TABLE taken.keep (id INT);
+let $call = vsql_branch.create_branch('{"name":"taken","src_branch_id":"app"}');
+--source branch_wait.inc
+SHOW TABLES FROM taken;
+DROP DATABASE taken;
+
+--echo # A source that does not exist fails, and no branch is left
+let $call = vsql_branch.create_branch('{"name":"b1","src_branch_id":"no_such_db"}');
+--source branch_wait.inc
+SELECT vsql_branch.list_branches(NULL) AS branches;
+
+--echo # Bad arguments are refused
+--error 3200
+SELECT vsql_branch.create_branch('not json');
+--error 3200
+SELECT vsql_branch.create_branch('["a"]');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b1"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":1,"src_branch_id":"app"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"app","mode":"full"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"app","src_branch_id":"app"}');
+--error 3200
+SELECT vsql_branch.describe_branch('{"branch_id":"no_such_branch"}');
+--error 3200
+SELECT vsql_branch.reset_branch('{"branch_id":"no_such_branch"}');
+--error 3200
+SELECT vsql_branch.delete_branch('{}');
+--error 3200
+SELECT vsql_branch.get_operation('{"operation_id":"op_none"}');
+--error 3200
+SELECT vsql_branch.get_connection_string('{"branch_id":"no_such_branch"}');
+
+--echo # A branch name is used once, in any letter case
+let $call = vsql_branch.create_branch('{"name":"b1","src_branch_id":"app"}');
+--source branch_wait.inc
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"app"}');
+--error 3200
+SELECT vsql_branch.create_branch('{"name":"B1","src_branch_id":"app"}');
+SELECT JSON_VALUE(vsql_branch.describe_branch('{"branch_id":"B1"}'), '$.name') AS found;
+--error 3200
+SELECT vsql_branch.get_connection_string('{"branch_id":"b1","user":"me@evil"}');
+
+--echo # A branch with an operation in progress takes no second operation
+--error 3200
+SELECT vsql_branch.reset_branch('{"branch_id":"b1"}'), vsql_branch.delete_branch('{"branch_id":"b1"}');
+let $wait_condition = SELECT JSON_VALUE(vsql_branch.describe_branch('{"branch_id":"b1"}'), '$.status') = 'active';
+--source include/wait_condition.inc
+
+--echo # A data-mode copy that fails after the rows are imported is rolled back:
+--echo # here a view whose table was dropped cannot be created in the branch
+CREATE TABLE app.gone (id INT);
+CREATE VIEW app.broken AS SELECT id FROM app.gone;
+DROP TABLE app.gone;
+let $call = vsql_branch.create_branch('{"name":"b2","src_branch_id":"app","mode":"data"}');
+--source branch_wait.inc
+DROP VIEW app.broken;
+SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'b2';
+
+--echo # After the failure the source takes writes, and the same name works
+INSERT INTO app.t VALUES (2);
+let $call = vsql_branch.create_branch('{"name":"b2","src_branch_id":"app","mode":"data"}');
+--source branch_wait.inc
+SELECT * FROM b2.t;
+
+--echo # A reset whose source is gone keeps the branch
+DROP DATABASE app;
+let $call = vsql_branch.reset_branch('{"branch_id":"b2"}');
+--source branch_wait.inc
+SELECT * FROM b2.t;
+SELECT JSON_VALUE(vsql_branch.describe_branch('{"branch_id":"b2"}'), '$.status') AS status;
+
+let $call = vsql_branch.delete_branch('{"branch_id":"b1"}');
+--source branch_wait.inc
+let $call = vsql_branch.delete_branch('{"branch_id":"b2"}');
+--source branch_wait.inc
+--source branch_cleanup.inc

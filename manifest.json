@@ -1,0 +1,7 @@
+{
+  "name": "vsql_branch",
+  "version": "0.0.1",
+  "description": "Database branching for MySQL on a local VillageSQL server",
+  "author": "VillageSQL",
+  "license": "GPL-2.0"
+}

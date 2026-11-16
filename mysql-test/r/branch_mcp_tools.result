@@ -1,0 +1,36 @@
+INSTALL EXTENSION vsql_branch;
+SELECT JSON_VALID(vsql_branch.mcp_tools()) AS valid, JSON_TYPE(vsql_branch.mcp_tools()) AS type;
+valid	type
+1	ARRAY
+SELECT t.name, t.handler, t.kind, t.has_description, t.schema_type
+FROM JSON_TABLE(vsql_branch.mcp_tools(), '$[*]' COLUMNS (
+name VARCHAR(64) PATH '$.name',
+handler VARCHAR(64) PATH '$.handler',
+kind VARCHAR(8) PATH '$.kind',
+has_description INT EXISTS PATH '$.description',
+schema_type VARCHAR(16) PATH '$.inputSchema.type')) AS t
+ORDER BY t.name;
+name	handler	kind	has_description	schema_type
+create_branch	create_branch	write	1	object
+delete_branch	delete_branch	write	1	object
+describe_branch	describe_branch	read	1	object
+get_connection_string	get_connection_string	read	1	object
+get_operation	get_operation	read	1	object
+list_branches	list_branches	read	1	object
+reset_branch	reset_branch	write	1	object
+# Every handler is a one-argument function of this extension
+SELECT COUNT(*) AS tools,
+SUM(f.name IS NOT NULL AND JSON_LENGTH(f.params) = 1) AS handlers_registered
+FROM JSON_TABLE(vsql_branch.mcp_tools(), '$[*]' COLUMNS (
+handler VARCHAR(64) PATH '$.handler')) AS t
+LEFT JOIN (
+SELECT j.name, j.params
+FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION r,
+JSON_TABLE(r.REGISTRATION_JSON, '$.funcs[*]' COLUMNS (
+name VARCHAR(64) PATH '$.name',
+params JSON PATH '$.params')) AS j
+WHERE r.EXTENSION_NAME = 'vsql_branch') AS f
+ON f.name = t.handler;
+tools	handlers_registered
+7	7
+UNINSTALL EXTENSION vsql_branch;

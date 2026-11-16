@@ -1,0 +1,32 @@
+# mcp_tools() returns the MCP tool list that vsql-mcp reads: a JSON array whose
+# elements each have name, description, inputSchema, handler and kind, where
+# handler names a function that vsql_branch registers.
+
+INSTALL EXTENSION vsql_branch;
+
+SELECT JSON_VALID(vsql_branch.mcp_tools()) AS valid, JSON_TYPE(vsql_branch.mcp_tools()) AS type;
+
+SELECT t.name, t.handler, t.kind, t.has_description, t.schema_type
+  FROM JSON_TABLE(vsql_branch.mcp_tools(), '$[*]' COLUMNS (
+    name VARCHAR(64) PATH '$.name',
+    handler VARCHAR(64) PATH '$.handler',
+    kind VARCHAR(8) PATH '$.kind',
+    has_description INT EXISTS PATH '$.description',
+    schema_type VARCHAR(16) PATH '$.inputSchema.type')) AS t
+  ORDER BY t.name;
+
+--echo # Every handler is a one-argument function of this extension
+SELECT COUNT(*) AS tools,
+       SUM(f.name IS NOT NULL AND JSON_LENGTH(f.params) = 1) AS handlers_registered
+  FROM JSON_TABLE(vsql_branch.mcp_tools(), '$[*]' COLUMNS (
+         handler VARCHAR(64) PATH '$.handler')) AS t
+  LEFT JOIN (
+    SELECT j.name, j.params
+      FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION r,
+           JSON_TABLE(r.REGISTRATION_JSON, '$.funcs[*]' COLUMNS (
+             name VARCHAR(64) PATH '$.name',
+             params JSON PATH '$.params')) AS j
+     WHERE r.EXTENSION_NAME = 'vsql_branch') AS f
+    ON f.name = t.handler;
+
+UNINSTALL EXTENSION vsql_branch;

@@ -1,0 +1,129 @@
+CREATE DATABASE src;
+CREATE TABLE src.plain (id INT PRIMARY KEY, v VARCHAR(10));
+INSERT INTO src.plain VALUES (1, 'one');
+CREATE TABLE src.hosts (id INT PRIMARY KEY, ip INET,
+seen DATETIME DEFAULT CURRENT_TIMESTAMP);
+INSERT INTO src.hosts VALUES (1, '10.0.0.1', '2020-01-02 03:04:05'),
+(2, '192.168.1.0/24', '2021-06-07 08:09:10');
+CREATE TABLE src.docs (id INT PRIMARY KEY, body TEXT, FULLTEXT KEY ft (body));
+INSERT INTO src.docs VALUES (1, 'hello branching world'), (2, 'other words');
+CREATE TABLE src.calc (id INT PRIMARY KEY, a INT, b INT AS (a * 2) VIRTUAL,
+c INT AS (a * 3) STORED, KEY kb (b));
+INSERT INTO src.calc (id, a) VALUES (1, 1), (2, 2);
+CREATE TABLE src.parts (id INT PRIMARY KEY) PARTITION BY HASH(id) PARTITIONS 2;
+INSERT INTO src.parts VALUES (1), (2), (3);
+CREATE TABLE src.flat (id INT PRIMARY KEY) ENGINE=MyISAM;
+INSERT INTO src.flat VALUES (1);
+CREATE TABLE src.`odd-name` (id INT PRIMARY KEY);
+INSERT INTO src.`odd-name` VALUES (1);
+CREATE TABLE src.vecs (id INT PRIMARY KEY, e SVECTOR(3) NOT NULL,
+INDEX he (e) USING EXTENDED(hnsw));
+INSERT INTO src.vecs VALUES (1, '[1,2,3]'), (2, '[4,5,6]');
+# Data mode copies every table's rows
+vsql_branch.create_branch('{"name":"f_data","src_branch_id":"src","mode":"data"}')
+type	state	failure_message
+branch_create	succeeded	NULL
+SELECT * FROM f_data.plain;
+id	v
+1	one
+# A column with an expression default keeps its stored value
+SELECT id, ip, seen FROM f_data.hosts ORDER BY id;
+id	ip	seen
+1	10.0.0.1	2020-01-02 03:04:05
+2	192.168.1.0/24	2021-06-07 08:09:10
+SELECT id FROM f_data.docs WHERE MATCH(body) AGAINST('branching');
+id
+1
+CHECK TABLE f_data.docs, f_data.hosts, f_data.parts;
+Table	Op	Msg_type	Msg_text
+f_data.docs	check	status	OK
+f_data.hosts	check	status	OK
+f_data.parts	check	status	OK
+SELECT * FROM f_data.calc ORDER BY id;
+id	a	b	c
+1	1	2	3
+2	2	4	6
+SELECT id FROM f_data.calc WHERE b = 4;
+id
+2
+SELECT id FROM f_data.parts ORDER BY id;
+id
+1
+2
+3
+SELECT PARTITION_NAME FROM information_schema.PARTITIONS
+WHERE TABLE_SCHEMA = 'f_data' AND TABLE_NAME = 'parts' ORDER BY PARTITION_NAME;
+PARTITION_NAME
+p0
+p1
+SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'f_data' AND TABLE_NAME = 'flat';
+ENGINE
+MyISAM
+SELECT * FROM f_data.flat;
+id
+1
+SELECT * FROM f_data.`odd-name`;
+id
+1
+SELECT id, e FROM f_data.vecs ORDER BY id;
+id	e
+1	[1,2,3]
+2	[4,5,6]
+SELECT INDEX_NAME, INDEX_TYPE FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA = 'f_data' AND TABLE_NAME = 'vecs' ORDER BY INDEX_NAME;
+INDEX_NAME	INDEX_TYPE
+he	HNSW
+PRIMARY	BTREE
+# Rows written to the branch stay in the branch
+INSERT INTO f_data.vecs VALUES (3, '[7,8,9]');
+INSERT INTO f_data.hosts (id, ip) VALUES (3, '::1');
+SELECT (SELECT COUNT(*) FROM src.vecs) AS src_vecs, (SELECT COUNT(*) FROM src.hosts) AS src_hosts;
+src_vecs	src_hosts
+2	2
+# Schema-only copies the same definitions, and they work on new rows
+vsql_branch.create_branch('{"name":"f_schema","src_branch_id":"src"}')
+type	state	failure_message
+branch_create	succeeded	NULL
+SELECT (SELECT COUNT(*) FROM f_schema.plain) + (SELECT COUNT(*) FROM f_schema.hosts)
++ (SELECT COUNT(*) FROM f_schema.docs) + (SELECT COUNT(*) FROM f_schema.calc)
++ (SELECT COUNT(*) FROM f_schema.parts) + (SELECT COUNT(*) FROM f_schema.flat)
++ (SELECT COUNT(*) FROM f_schema.`odd-name`) + (SELECT COUNT(*) FROM f_schema.vecs) AS total_rows;
+total_rows
+0
+INSERT INTO f_schema.hosts (id, ip) VALUES (1, '10.1.1.1');
+SELECT ip FROM f_schema.hosts;
+ip
+10.1.1.1
+INSERT INTO f_schema.docs VALUES (5, 'branching here');
+SELECT id FROM f_schema.docs WHERE MATCH(body) AGAINST('branching');
+id
+5
+INSERT INTO f_schema.calc (id, a) VALUES (9, 5);
+SELECT * FROM f_schema.calc;
+id	a	b	c
+9	5	10	15
+INSERT INTO f_schema.vecs VALUES (1, '[4,5,6]');
+SELECT id, e FROM f_schema.vecs;
+id	e
+1	[4,5,6]
+SELECT PARTITION_NAME FROM information_schema.PARTITIONS
+WHERE TABLE_SCHEMA = 'f_schema' AND TABLE_NAME = 'parts' ORDER BY PARTITION_NAME;
+PARTITION_NAME
+p0
+p1
+# Reset in data mode copies the custom-type rows again
+vsql_branch.reset_branch('{"branch_id":"f_data"}')
+type	state	failure_message
+branch_reset	succeeded	NULL
+SELECT COUNT(*) AS vecs, (SELECT COUNT(*) FROM f_data.hosts) AS hosts FROM f_data.vecs;
+vecs	hosts
+2	2
+vsql_branch.delete_branch('{"branch_id":"f_data"}')
+type	state	failure_message
+branch_delete	succeeded	NULL
+vsql_branch.delete_branch('{"branch_id":"f_schema"}')
+type	state	failure_message
+branch_delete	succeeded	NULL
+DROP DATABASE src;
+UNINSTALL EXTENSION vsql_vector;
+UNINSTALL EXTENSION vsql_network_address;

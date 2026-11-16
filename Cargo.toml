@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "vsql_branch"
+version = "0.0.1"
+edition = "2021"
+description = "Database branching for MySQL on a local VillageSQL server"
+license = "GPL-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+villagesql = "0.0.6"
+serde_json = "1"
+humantime = "2"

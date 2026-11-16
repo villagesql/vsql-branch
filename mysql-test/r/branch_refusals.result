@@ -1,0 +1,139 @@
+# Before the worker runs, every function says how to start it
+INSTALL EXTENSION vsql_branch;
+SELECT vsql_branch.list_branches(NULL);
+ERROR HY000: VDF error in function 'list_branches': vsql_branch: the vsql_branch worker is not running. Run SET PERSIST vsql_branch.worker_enabled = ON
+# The tool list does not need the worker
+SELECT JSON_LENGTH(vsql_branch.mcp_tools()) AS tools;
+tools
+7
+UNINSTALL EXTENSION vsql_branch;
+CREATE DATABASE app;
+CREATE TABLE app.t (id INT PRIMARY KEY);
+INSERT INTO app.t VALUES (1);
+# Names outside A-Z, a-z, 0-9 and _ are refused
+SELECT vsql_branch.create_branch('{"name":"b-1","src_branch_id":"app"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: name must be 1 to 64 characters from A-Z, a-z, 0-9 and _
+SELECT vsql_branch.create_branch('{"name":"b`; DROP DATABASE app; --","src_branch_id":"app"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: name must be 1 to 64 characters from A-Z, a-z, 0-9 and _
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"app` WHERE 1"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: src_branch_id must be 1 to 64 characters from A-Z, a-z, 0-9 and _
+SELECT vsql_branch.create_branch('{"name":"","src_branch_id":"app"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: name must be 1 to 64 characters from A-Z, a-z, 0-9 and _
+# A name longer than 64 characters is refused; 64 is accepted
+SELECT vsql_branch.create_branch(JSON_OBJECT('name', REPEAT('a', 65), 'src_branch_id', 'app'));
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: name must be 1 to 64 characters from A-Z, a-z, 0-9 and _
+vsql_branch.create_branch(JSON_OBJECT('name', REPEAT('a', 64), 'src_branch_id', 'app'))
+type	state	failure_message
+branch_create	succeeded	NULL
+vsql_branch.delete_branch(JSON_OBJECT('branch_id', REPEAT('a', 64)))
+type	state	failure_message
+branch_delete	succeeded	NULL
+# System databases are refused as a source and as a branch name
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"mysql"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: src_branch_id 'mysql' is a system database
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"sys"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: src_branch_id 'sys' is a system database
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"information_schema"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: src_branch_id 'information_schema' is a system database
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"PERFORMANCE_SCHEMA"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: src_branch_id 'PERFORMANCE_SCHEMA' is a system database
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"villagesql"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: src_branch_id 'villagesql' is a system database
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"vsql_branches"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: src_branch_id 'vsql_branches' is a system database
+SELECT vsql_branch.create_branch('{"name":"mysql","src_branch_id":"app"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: name 'mysql' is a system database
+# A branch name that matches an existing database fails, and the database is kept
+CREATE DATABASE taken;
+CREATE TABLE taken.keep (id INT);
+vsql_branch.create_branch('{"name":"taken","src_branch_id":"app"}')
+type	state	failure_message
+branch_create	failed	ERROR 1007 (HY000): Can't create database 'taken'; database exists
+SHOW TABLES FROM taken;
+Tables_in_taken
+keep
+DROP DATABASE taken;
+# A source that does not exist fails, and no branch is left
+vsql_branch.create_branch('{"name":"b1","src_branch_id":"no_such_db"}')
+type	state	failure_message
+branch_create	failed	database 'no_such_db' does not exist
+SELECT vsql_branch.list_branches(NULL) AS branches;
+branches
+{"items":[]}
+# Bad arguments are refused
+SELECT vsql_branch.create_branch('not json');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: the argument must be a JSON object
+SELECT vsql_branch.create_branch('["a"]');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: the argument must be a JSON object
+SELECT vsql_branch.create_branch('{"name":"b1"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: src_branch_id is required and must be a string
+SELECT vsql_branch.create_branch('{"name":1,"src_branch_id":"app"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: name is required and must be a string
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"app","mode":"full"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: mode must be schema-only or data
+SELECT vsql_branch.create_branch('{"name":"app","src_branch_id":"app"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: name and src_branch_id must differ
+SELECT vsql_branch.describe_branch('{"branch_id":"no_such_branch"}');
+ERROR HY000: VDF error in function 'describe_branch': vsql_branch: branch 'no_such_branch' does not exist
+SELECT vsql_branch.reset_branch('{"branch_id":"no_such_branch"}');
+ERROR HY000: VDF error in function 'reset_branch': vsql_branch: branch 'no_such_branch' does not exist
+SELECT vsql_branch.delete_branch('{}');
+ERROR HY000: VDF error in function 'delete_branch': vsql_branch: branch_id is required and must be a string
+SELECT vsql_branch.get_operation('{"operation_id":"op_none"}');
+ERROR HY000: VDF error in function 'get_operation': vsql_branch: operation 'op_none' does not exist
+SELECT vsql_branch.get_connection_string('{"branch_id":"no_such_branch"}');
+ERROR HY000: VDF error in function 'get_connection_string': vsql_branch: branch 'no_such_branch' does not exist
+# A branch name is used once, in any letter case
+vsql_branch.create_branch('{"name":"b1","src_branch_id":"app"}')
+type	state	failure_message
+branch_create	succeeded	NULL
+SELECT vsql_branch.create_branch('{"name":"b1","src_branch_id":"app"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: branch 'b1' already exists
+SELECT vsql_branch.create_branch('{"name":"B1","src_branch_id":"app"}');
+ERROR HY000: VDF error in function 'create_branch': vsql_branch: branch 'B1' already exists
+SELECT JSON_VALUE(vsql_branch.describe_branch('{"branch_id":"B1"}'), '$.name') AS found;
+found
+b1
+SELECT vsql_branch.get_connection_string('{"branch_id":"b1","user":"me@evil"}');
+ERROR HY000: VDF error in function 'get_connection_string': vsql_branch: user must be characters from A-Z, a-z, 0-9, _, . and -
+# A branch with an operation in progress takes no second operation
+SELECT vsql_branch.reset_branch('{"branch_id":"b1"}'), vsql_branch.delete_branch('{"branch_id":"b1"}');
+ERROR HY000: VDF error in function 'delete_branch': vsql_branch: branch 'b1' is pending; wait for its operation
+# A data-mode copy that fails after the rows are imported is rolled back:
+# here a view whose table was dropped cannot be created in the branch
+CREATE TABLE app.gone (id INT);
+CREATE VIEW app.broken AS SELECT id FROM app.gone;
+DROP TABLE app.gone;
+vsql_branch.create_branch('{"name":"b2","src_branch_id":"app","mode":"data"}')
+type	state	failure_message
+branch_create	failed	view broken: ERROR 1146 (42S02): Table 'b2.gone' doesn't exist
+DROP VIEW app.broken;
+SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'b2';
+SCHEMA_NAME
+# After the failure the source takes writes, and the same name works
+INSERT INTO app.t VALUES (2);
+vsql_branch.create_branch('{"name":"b2","src_branch_id":"app","mode":"data"}')
+type	state	failure_message
+branch_create	succeeded	NULL
+SELECT * FROM b2.t;
+id
+1
+2
+# A reset whose source is gone keeps the branch
+DROP DATABASE app;
+vsql_branch.reset_branch('{"branch_id":"b2"}')
+type	state	failure_message
+branch_reset	failed	database 'app' does not exist
+SELECT * FROM b2.t;
+id
+1
+2
+SELECT JSON_VALUE(vsql_branch.describe_branch('{"branch_id":"b2"}'), '$.status') AS status;
+status
+active
+vsql_branch.delete_branch('{"branch_id":"b1"}')
+type	state	failure_message
+branch_delete	succeeded	NULL
+vsql_branch.delete_branch('{"branch_id":"b2"}')
+type	state	failure_message
+branch_delete	succeeded	NULL
