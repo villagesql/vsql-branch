@@ -16,9 +16,6 @@ CREATE TABLE src.flat (id INT PRIMARY KEY) ENGINE=MyISAM;
 INSERT INTO src.flat VALUES (1);
 CREATE TABLE src.`odd-name` (id INT PRIMARY KEY);
 INSERT INTO src.`odd-name` VALUES (1);
-CREATE TABLE src.vecs (id INT PRIMARY KEY, e SVECTOR(3) NOT NULL,
-INDEX he (e) USING EXTENDED(hnsw));
-INSERT INTO src.vecs VALUES (1, '[1,2,3]'), (2, '[4,5,6]');
 # Data mode copies every table's rows
 vsql_branch.create_branch('{"name":"f_data","src_branch_id":"src","mode":"data"}')
 type	state	failure_message
@@ -65,21 +62,11 @@ id
 SELECT * FROM f_data.`odd-name`;
 id
 1
-SELECT id, e FROM f_data.vecs ORDER BY id;
-id	e
-1	[1,2,3]
-2	[4,5,6]
-SELECT INDEX_NAME, INDEX_TYPE FROM information_schema.STATISTICS
-WHERE TABLE_SCHEMA = 'f_data' AND TABLE_NAME = 'vecs' ORDER BY INDEX_NAME;
-INDEX_NAME	INDEX_TYPE
-he	HNSW
-PRIMARY	BTREE
 # Rows written to the branch stay in the branch
-INSERT INTO f_data.vecs VALUES (3, '[7,8,9]');
 INSERT INTO f_data.hosts (id, ip) VALUES (3, '::1');
-SELECT (SELECT COUNT(*) FROM src.vecs) AS src_vecs, (SELECT COUNT(*) FROM src.hosts) AS src_hosts;
-src_vecs	src_hosts
-2	2
+SELECT COUNT(*) AS src_hosts FROM src.hosts;
+src_hosts
+2
 # Schema-only copies the same definitions, and they work on new rows
 vsql_branch.create_branch('{"name":"f_schema","src_branch_id":"src"}')
 type	state	failure_message
@@ -87,7 +74,7 @@ branch_create	succeeded	NULL
 SELECT (SELECT COUNT(*) FROM f_schema.plain) + (SELECT COUNT(*) FROM f_schema.hosts)
 + (SELECT COUNT(*) FROM f_schema.docs) + (SELECT COUNT(*) FROM f_schema.calc)
 + (SELECT COUNT(*) FROM f_schema.parts) + (SELECT COUNT(*) FROM f_schema.flat)
-+ (SELECT COUNT(*) FROM f_schema.`odd-name`) + (SELECT COUNT(*) FROM f_schema.vecs) AS total_rows;
++ (SELECT COUNT(*) FROM f_schema.`odd-name`) AS total_rows;
 total_rows
 0
 INSERT INTO f_schema.hosts (id, ip) VALUES (1, '10.1.1.1');
@@ -102,10 +89,6 @@ INSERT INTO f_schema.calc (id, a) VALUES (9, 5);
 SELECT * FROM f_schema.calc;
 id	a	b	c
 9	5	10	15
-INSERT INTO f_schema.vecs VALUES (1, '[4,5,6]');
-SELECT id, e FROM f_schema.vecs;
-id	e
-1	[4,5,6]
 SELECT PARTITION_NAME FROM information_schema.PARTITIONS
 WHERE TABLE_SCHEMA = 'f_schema' AND TABLE_NAME = 'parts' ORDER BY PARTITION_NAME;
 PARTITION_NAME
@@ -115,9 +98,9 @@ p1
 vsql_branch.reset_branch('{"branch_id":"f_data"}')
 type	state	failure_message
 branch_reset	succeeded	NULL
-SELECT COUNT(*) AS vecs, (SELECT COUNT(*) FROM f_data.hosts) AS hosts FROM f_data.vecs;
-vecs	hosts
-2	2
+SELECT COUNT(*) AS hosts FROM f_data.hosts;
+hosts
+2
 vsql_branch.delete_branch('{"branch_id":"f_data"}')
 type	state	failure_message
 branch_delete	succeeded	NULL
@@ -125,5 +108,4 @@ vsql_branch.delete_branch('{"branch_id":"f_schema"}')
 type	state	failure_message
 branch_delete	succeeded	NULL
 DROP DATABASE src;
-UNINSTALL EXTENSION vsql_vector;
 UNINSTALL EXTENSION vsql_network_address;

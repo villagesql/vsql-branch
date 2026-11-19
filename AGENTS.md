@@ -20,8 +20,8 @@ cargo vsql test --record    # regenerate expected results
 
 The server must run with `--vsql_allow_preview_extensions=ON`. Each test sets
 it in its `mysql-test/t/<test>-master.opt` file. `branch_features` also needs
-`vsql_network_address.veb` and `vsql_vector.veb` in the server's VEB directory,
-and skips itself when they are missing.
+`vsql_network_address.veb`, which ships with the server, and skips itself when
+it is missing.
 
 ## Layout
 

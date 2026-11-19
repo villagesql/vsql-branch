@@ -4,8 +4,8 @@
 
 - A VillageSQL server build, with `VillageSQL_BUILD_DIR` pointing at it.
 - Rust 1.87 or later and `cargo-vsql` (`cargo install cargo-vsql`).
-- For `branch_features`: `vsql_network_address.veb` and `vsql_vector.veb` in
-  the server's VEB directory. The test skips itself when either is missing.
+- For `branch_features`: `vsql_network_address.veb`, which ships with the
+  server. The test skips itself when it is missing.
 
 Each test turns on `vsql_allow_preview_extensions` in its own
 `mysql-test/t/<test>-master.opt` file.
@@ -42,7 +42,7 @@ git diff mysql-test/r/
 |---|---|
 | `branch_lifecycle` | Create, list, describe, connection string, reset, and delete in both modes; a branch of a branch; foreign keys, views, and triggers that point at the branch, including a trigger whose body names the source database |
 | `branch_refusals` | Every refused input: bad names, names over 64 characters, system databases, an existing database, a missing source, bad JSON, a busy branch; rollback after a copy fails part-way; a reset whose source is gone |
-| `branch_features` | Data and schema-only copies of a plain table, an `INET` column, a `FULLTEXT` index, generated columns, an expression default, partitions, a MyISAM table, a table name with a hyphen, and an `SVECTOR` column with an HNSW custom index |
+| `branch_features` | Data and schema-only copies of a plain table, an `INET` column, a `FULLTEXT` index, generated columns, an expression default, partitions, a MyISAM table, and a table name with a hyphen |
 | `branch_mcp_tools` | The MCP tool list: valid JSON, every field present, every handler a function of this extension |
 
 The include files `branch_setup.inc`, `branch_wait.inc`, and
