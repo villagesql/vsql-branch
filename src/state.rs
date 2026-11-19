@@ -179,8 +179,48 @@ pub fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     f(&mut STATE.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// The current UTC time as RFC 3339 with whole seconds, such as
+/// `2026-11-16T17:46:08Z`.
 pub fn now() -> String {
-    humantime::format_rfc3339_seconds(SystemTime::now()).to_string()
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    format_time(secs)
+}
+
+fn format_time(secs: u64) -> String {
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    // Converts days since 1970-01-01 to a civil date, by Howard Hinnant's
+    // days_from_civil inverse, with eras of 400 years starting on March 1.
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+/// Whether `s` has the form that `now` writes. Times from the registry table
+/// go back into SQL text, so anything else is refused.
+pub fn is_time(s: &str) -> bool {
+    const SHAPE: &[u8] = b"dddd-dd-ddTdd:dd:ddZ";
+    s.len() == SHAPE.len()
+        && s.bytes().zip(SHAPE).all(|(b, &p)| {
+            if p == b'd' {
+                b.is_ascii_digit()
+            } else {
+                b == p
+            }
+        })
 }
 
 pub fn new_op(state: &mut State, job: Job, branch: &str) -> String {
@@ -232,4 +272,35 @@ pub fn check_name(field: &str, name: &str) -> Result<(), String> {
         return Err(format!("{field} '{name}' is a system database"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_time_matches_rfc3339() {
+        for (secs, text) in [
+            (0, "1970-01-01T00:00:00Z"),
+            (946_641_600, "1999-12-31T12:00:00Z"),
+            (951_868_799, "2000-02-29T23:59:59Z"),
+            (1_794_851_168, "2026-11-16T17:46:08Z"),
+            (4_107_542_400, "2100-03-01T00:00:00Z"),
+        ] {
+            assert_eq!(format_time(secs), text);
+            assert!(is_time(text));
+        }
+    }
+
+    #[test]
+    fn is_time_refuses_other_text() {
+        for text in [
+            "",
+            "2026-11-16 17:46:08",
+            "2026-11-16T17:46:08.5Z",
+            "2026-11-16T17:46:0'Z",
+        ] {
+            assert!(!is_time(text));
+        }
+    }
 }

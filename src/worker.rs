@@ -192,10 +192,11 @@ pub fn init(s: &Session) -> Result<(u32, BTreeMap<String, Branch>), String> {
             .and(state::check_name("src_branch_id", &src))
             .and(Mode::parse(&mode).ok_or_else(|| format!("unknown mode '{mode}'")))
             .and_then(|mode| {
-                humantime::parse_rfc3339(&created_at)
-                    .and(humantime::parse_rfc3339(&updated_at))
-                    .map(|_| mode)
-                    .map_err(|e| format!("bad time: {e}"))
+                if state::is_time(&created_at) && state::is_time(&updated_at) {
+                    Ok(mode)
+                } else {
+                    Err(format!("bad time '{created_at}' or '{updated_at}'"))
+                }
             });
         match checked {
             Ok(mode) => {

@@ -3,12 +3,6 @@
 version = 4
 
 [[package]]
-name = "humantime"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15cdd26707701c53297e2fa6afb323d55fbc1d0810c3aec078ae3ef0424c3c15"
-
-[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -105,9 +99,9 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "villagesql"
-version = "0.0.6"
+version = "0.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05c21944d8c8e25e34e4b245fe88ad0045a742052dfb41ce5a45f7aa4c62d9e3"
+checksum = "308333fa646aac8d6abc411baf8e74d0535fd95ad5e0b5e3d2aed29a2dc5985d"
 dependencies = [
  "paste",
  "villagesql-sys",
@@ -115,15 +109,14 @@ dependencies = [
 
 [[package]]
 name = "villagesql-sys"
-version = "0.0.6"
+version = "0.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98540ee00ef154d1f46d328b1839e027e79e13f5c78fa2f2548173a99b118015"
+checksum = "64e8b9e4d2ecc638b0af6c0d3cfea7f282373ad9c441bd5dd9f89c6b96c62a55"
 
 [[package]]
 name = "vsql_branch"
 version = "0.0.1"
 dependencies = [
- "humantime",
  "serde_json",
  "villagesql",
 ]

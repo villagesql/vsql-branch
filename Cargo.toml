@@ -12,6 +12,5 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-villagesql = "0.0.6"
+villagesql = "0.0.7"
 serde_json = "1"
-humantime = "2"
