@@ -4,7 +4,7 @@
 database on the same server, so you can run a migration or a test suite
 against the copy, reset it, and throw it away. It runs inside
 [VillageSQL](https://villagesql.com), a drop-in replacement for MySQL with
-extensions, and it does not need a second server or any other service.
+extensions.
 
 Branches in the vsql_branch extension work differently from how branches in the VillageSQL managed database service will work when it launches. A vsql_branch branch is one database on
 your own server, and you reach it through the same connection. A VillageSQL
