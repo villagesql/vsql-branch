@@ -52,8 +52,8 @@ it is missing.
 - **Do not wrap a function call in a derived table or a CTE in tests.** The
   server sizes that column from the argument width, and the result comes back
   empty. Use a user variable or `JSON_TABLE`.
-- Tool names live in `src/tools.rs` only. Change a `name` there when the cloud
-  MCP names are fixed; the `handler` names are the SQL functions and stay.
+- Tool names live in `src/tools.rs` only. The `handler` names are the SQL
+  functions.
 
 ## Conventions
 

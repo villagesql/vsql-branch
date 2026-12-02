@@ -64,8 +64,7 @@ pub const ACTIVE: &str = "active";
 pub const DELETING: &str = "deleting";
 pub const FAILED: &str = "failed";
 
-/// Operation state, as the cloud names it. `pending` and `failed` above are the
-/// other two.
+/// Operation state. `pending` and `failed` above are the other two.
 pub const RUNNING: &str = "running";
 pub const SUCCEEDED: &str = "succeeded";
 
