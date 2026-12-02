@@ -3,10 +3,6 @@
 
 //! The MCP tool list that `mcp_tools()` returns. An MCP server that reads it
 //! runs a tool call as `SELECT vsql_branch.<handler>(<arguments as JSON>)`.
-//!
-//! The tool names follow the names planned for the VillageSQL Cloud MCP server,
-//! which are not fixed yet. Change a `name` here when they are; the `handler`
-//! is the SQL function name and does not change with it.
 
 use serde_json::{json, Value};
 
