@@ -6,8 +6,11 @@ against the copy, reset it, and throw it away. It runs inside
 [VillageSQL](https://villagesql.com), a drop-in replacement for MySQL with
 extensions, and it does not need a second server or any other service.
 
-An AI agent that builds an app can use it the same way: branch the app's
-database, test a change on the branch, reset it, and delete it.
+Branches in vsql_branch work differently from branches in VillageSQL Cloud, the
+managed database service (coming soon). A vsql_branch branch is one database on
+your own server, and you reach it through the same connection. A VillageSQL
+Cloud branch is a separate server that copies every database of its source, and
+it has its own connection endpoint.
 
 **Status: proof of concept.** It uses two preview capabilities of the
 VillageSQL extension framework, and it was tested on
