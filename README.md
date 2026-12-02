@@ -6,13 +6,12 @@ against the copy, reset it, and throw it away. It runs inside
 [VillageSQL](https://villagesql.com), a drop-in replacement for MySQL with
 extensions, and it does not need a second server or any other service.
 
-Branches in vsql_branch work differently from branches in VillageSQL Cloud, the
-managed database service (coming soon). A vsql_branch branch is one database on
+Branches in the vsql_branch extension work differently from how branches in the VillageSQL managed database service will work when it launches. A vsql_branch branch is one database on
 your own server, and you reach it through the same connection. A VillageSQL
-Cloud branch is a separate server that copies every database of its source, and
+managed database service branch will be a separate server that copies every database of its source, and
 it has its own connection endpoint.
 
-**Status: proof of concept.** It uses two preview capabilities of the
+It uses two preview capabilities of the
 VillageSQL extension framework, and it was tested on
 `8.4.11-villagesql-0.0.8-dev`. Read [Known limitations](#known-limitations)
 before you rely on it.
